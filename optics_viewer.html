@@ -1,0 +1,990 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Augment-Glasses Optics Viewer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root { --bg:#0e1117; --panel:#161a22; --line:#2a303c; --text:#dbe0e8; --muted:#8b94a5; --accent:#ffd93d; --good:#5fd38d; --bad:#ff6b6b; --warn:#ffb347; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:13px/1.45 "Segoe UI",system-ui,sans-serif; }
+header { display:flex; align-items:center; gap:14px; padding:8px 14px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+h1 { font-size:16px; margin:0; font-weight:600; }
+h2 { font-size:13px; margin:0 0 6px; font-weight:600; color:var(--accent); }
+.steps { display:flex; gap:6px; }
+.steps button { background:#1f2430; color:var(--text); border:1px solid var(--line); border-radius:16px; padding:5px 14px; cursor:pointer; font:inherit; }
+.steps button.on { background:var(--accent); color:#111; border-color:var(--accent); font-weight:600; }
+.wrap { display:grid; grid-template-columns:310px 1fr; height:calc(100vh - 50px); }
+aside { overflow:auto; padding:8px 12px 20px; border-right:1px solid var(--line); background:var(--panel); }
+aside .grp { margin:12px 0 4px; font-weight:600; color:var(--accent); border-bottom:1px solid var(--line); padding-bottom:2px; }
+.ctl { margin:6px 0; }
+.ctl label { display:flex; justify-content:space-between; gap:6px; color:var(--muted); }
+.ctl label b { color:var(--text); font-weight:500; white-space:nowrap; }
+.ctl input[type=range] { width:100%; margin:2px 0 0; }
+.ctl select, .ctl textarea { width:100%; background:#0e1117; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:3px; font:inherit; }
+.ctl textarea { font-family:Consolas,monospace; height:70px; resize:vertical; }
+.ctl.chk label { justify-content:flex-start; color:var(--text); cursor:pointer; }
+.hint { color:var(--muted); font-size:11px; }
+.btn { background:#263043; color:var(--text); border:1px solid #3a4660; border-radius:4px; padding:4px 9px; cursor:pointer; font:inherit; margin:3px 3px 0 0; }
+.btn:hover { background:#31405a; }
+main { overflow:auto; padding:10px; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px; align-content:start; }
+.card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px; min-width:0; }
+canvas { display:block; width:100%; background:#000; border-radius:6px; }
+#diagram { cursor:grab; }
+.stat { color:var(--muted); font-size:11px; margin-top:4px; }
+.legend span { display:inline-block; margin-right:12px; font-size:11px; color:var(--muted); }
+.legend i { display:inline-block; width:14px; height:3px; vertical-align:middle; margin-right:4px; }
+table { border-collapse:collapse; width:100%; font-size:12px; }
+td, th { border-bottom:1px solid var(--line); padding:3px 5px; text-align:left; }
+th { color:var(--muted); font-weight:500; }
+.good { color:var(--good); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+#explain p { margin:4px 0 8px; }
+#why ul { padding-left:18px; margin:4px 0; }
+#why li { margin-bottom:6px; }
+#oled { width:auto; image-rendering:pixelated; background:#050505; border:1px solid var(--line); margin-top:3px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Augment-Glasses optics viewer</h1>
+  <div class="steps" id="steps">
+    <button data-s="1">1 · OLED screen</button>
+    <button data-s="2">2 · + Lens</button>
+    <button data-s="3">3 · + Splitter cube</button>
+    <button data-s="4">4 · Your eye</button>
+  </div>
+  <span class="hint">Drag / scroll the ray diagram to pan / zoom, double-click to reset. Distances in mm.</span>
+</header>
+<div class="wrap">
+  <aside id="controls"></aside>
+  <main>
+    <div class="card">
+      <h2>Light rays, top view (looking down on your right eye)</h2>
+      <canvas id="diagram"></canvas>
+      <div class="legend" id="legend"></div>
+    </div>
+    <div class="card">
+      <h2 id="eyeTitle">What you would see</h2>
+      <canvas id="eyeview" width="960" height="540"></canvas>
+      <div class="stat" id="eyeStat"></div>
+      <div class="hint" style="margin-top:8px">The OLED as it physically lights up (looking at the screen from the nose side):</div>
+      <canvas id="oled"></canvas>
+    </div>
+    <div class="card" id="explain"></div>
+    <div class="card">
+      <h2>Why is it blurry? (live diagnosis)</h2>
+      <div id="why"></div>
+    </div>
+  </main>
+</div>
+<script>
+'use strict';
+const FONTS = {"6x10": {"w": 6, "h": 10, "data": "0000000000000000000000080808080800080000001414140000000000000014143e143e1414000000081c281c0a1c08000000122a1408142a24000000102828102a241a0000000808080000000000000004081010100804000000100804040408100000000022143e1422000000000008083e08080000000000000000000c081000000000003e0000000000000000000000081c08000002020408102020000000081422222214080000000818280808083e0000001c22020c10203e0000003e02040c02221c000000040c14243e04040000003e202c3202221c0000000c10202c32221c0000003e0204040810100000001c22221c22221c0000001c22261a02041800000000081c0800081c08000000081c08000c081000000204081008040200000000003e003e0000000000100804020408100000001c2204080800080000001c22262a2c201c000000081422223e22220000003c12121c12123c0000001c22202020221c0000003c12121212123c0000003e20203c20203e0000003e20203c2020200000001c22202026221c0000002222223e2222220000001c08080808081c0000000e040404042418000000222428302824220000002020202020203e0000002222362a2222220000002222322a2622220000001c22222222221c0000003c22223c2020200000001c222222222a1c0200003c22223c2824220000001c22201c02221c0000003e0808080808080000002222222222221c000000222222141414080000002222222a2a362200000022221408142222000000222214080808080000003e02040810203e0000001c10101010101c000000202010080402020000001c04040404041c00000008142200000000000000000000000000003e00080400000000000000000000001c021e221e00000020202c3222322c00000000001c2220221c00000002021a2622261a00000000001c223e201c0000000c12103c10101000000000001e22221e02221c0020202c322222220000000800180808081c00000002000602020212120c00202022243824220000001808080808081c0000000000342a2a2a2200000000002c3222222200000000001c2222221c00000000002c3222322c20200000001a2622261a02020000002c3220202000000000001c201c023c00000010103c1010120c0000000000222222261a00000000002222141408000000000022222a2a140000000000221408142200000000002222261a02221c0000003e0408103e000000060804180408060000000808080808080800000018040806080418000000122a24000000000000"}, "7x13": {"w": 7, "h": 13, "data": "00000000000000000000000000000008080808080808000800000000141414000000000000000000000014143e143e1414000000000000081e281c0a3c080000000000225224080810244a44000000000000304848304a443a00000000080808000000000000000000000408081010100808040000000010080804040408081000000000000024187e1824000000000000000008083e0808000000000000000000000000001c1820000000000000003e000000000000000000000000000000081c08000000020204040810102020000000001824424242424224180000000008182808080808083e000000003c424202041820407e000000007e0204081c0202423c00000000040c142444447e0404000000007e40405c620202423c000000001c2040405c6242423c000000007e0204080810102020000000003c4242423c4242423c000000003c4242463a02020438000000000000081c080000081c080000000000081c0800001c1820000000020408102010080402000000000000007e00007e000000000000201008040204081020000000003c4242020408080008000000003c42424e52564a403c0000000018244242427e424242000000007c2222223c2222227c000000003c424040404040423c000000007c222222222222227c000000007e404040784040407e000000007e4040407840404040000000003c424040404e42463a00000000424242427e42424242000000003e080808080808083e000000000e0404040404044438000000004244485060504844420000000040404040404040407e000000004266665a5a4242424200000000424262524a46424242000000003c424242424242423c000000007c4242427c40404040000000003c4242424242524a3c020000007c4242427c50484442000000003c4240403c0202423c000000003e08080808080808080000000042424242424242423c0000000042424224242418181800000000424242425a5a6666420000000042422424182424424200000000222214140808080808000000007e020408181020407e0000003c2020202020202020203c0000002020101008040402020000003c0404040404040404043c000000081422000000000000000000000000000000000000007e000010080000000000000000000000000000003c023e42463a000000004040405c624242625c000000000000003c424040423c000000000202023a464242463a000000000000003c427e40423c000000001c2220207820202020000000000000003a444438403c423c00004040405c62424242420000000000080018080808083e00000000000200060202020222221c00004040404448704844420000000018080808080808083e00000000000000342a2a2a2a22000000000000005c6242424242000000000000003c424242423c000000000000005c6242625c40404000000000003a4642463a02020200000000005c2220202020000000000000003c42300c423c0000000000202078202020221c0000000000000042424242463a000000000000002222221414080000000000000022222a2a2a140000000000000042241818244200000000000000424242463a02423c00000000007e040810207e0000000e1010100830081010100e0000000808080808080808080000003804040408060804040438000000122a240000000000000000"}};
+// ---------------- Hardware presets and defaults ----------------
+const PRESETS = {
+  '042': { name: '0.42" 72×40 (ESP32-C3 built-in)', cols: 72, rows: 40, pitch: 0.1277, font: '6x10', lineH: 10, module: [12, 7] },
+  '096': { name: '0.96" 128×64 module', cols: 128, rows: 64, pitch: 0.17, font: '7x13', lineH: 16, module: [26, 14] },
+};
+const PIXEL_FILL = 0.88;      // lit fraction of each OLED pixel's width
+const EYE_L = 16.7;           // reduced-eye focal length (mm, air equivalent)
+const IRIS_R = 6;             // iris outer radius (mm)
+const DEFAULTS = {
+  preset: '042', color: 'white', pattern: 'text', text: 'HELLO THERE\nCAN YOU READ\nTHIS TEXT?\nabc 0123 EFP',
+  mirror: true, rot180: false, scrY: 0, scrZ: 0,
+  scrDist: 20, lensFlat: 'screen', lensF: 20, lensD: 14, lensT: 4.1, lensMat: 'BK7', mask: 0,
+  gap: 0.5, cube: 10, cubeMat: 'BK7', blackNose: false, blackTB: false,
+  viewer: 'eye', relief: 18, eyeX: 0, eyeY: 0, pupil: 4, maxAccom: 3, focusMode: 'auto', focusD: 1,
+  ghosts: true, quality: '3', zoom: '1', bright: 1, lockExp: false,
+};
+const VIEWERS = {
+  eye: { relief: 18, pupil: 4, maxAccom: 3 },
+  camera: { relief: 3, pupil: 1.8, maxAccom: 10 },
+};
+const P = Object.assign({}, DEFAULTS);
+let STAGE = 4;
+
+// ---------------- Glass ----------------
+const MATS = {
+  BK7: L => 1 + 1.03961212 * L / (L - 0.00600069867) + 0.231792344 * L / (L - 0.0200179144) + 1.01046945 * L / (L - 103.560653),
+  PMMA: L => 1 + 0.99654 * L / (L - 0.00787) + 0.18964 * L / (L - 0.02191) + 0.00411 * L / (L - 3.85727),
+  PC: L => 1 + 1.4182 * L / (L - 0.021304),
+};
+const nCache = {};
+function nGlass(mat, lam) {  // lam in µm
+  const k = mat + lam;
+  if (!(k in nCache)) nCache[k] = Math.sqrt(MATS[mat](lam * lam));
+  return nCache[k];
+}
+const COLORS = {
+  white: [{ l: 0.615, c: [1, 0.12, 0.05] }, { l: 0.540, c: [0.15, 1, 0.2] }, { l: 0.465, c: [0.1, 0.25, 1] }],
+  blue: [{ l: 0.470, c: [0.3, 0.6, 1] }],
+  yellow: [{ l: 0.585, c: [1, 0.85, 0.25] }],
+  green: [{ l: 0.530, c: [0.3, 1, 0.4] }],
+  mono: [{ l: 0.5876, c: [1, 1, 1] }],
+};
+
+// ---------------- OLED pixel buffer (like the sketch draws it) ----------------
+function wrapText(text, maxChars, maxLines) {
+  const out = [];
+  for (const para of text.split('\n')) {
+    const words = para.split(/\s+/).filter(Boolean);
+    let line = '';
+    for (let w of words) {
+      while (w.length > maxChars) { if (line) { out.push(line); line = ''; } out.push(w.slice(0, maxChars)); w = w.slice(maxChars); }
+      const cand = line ? line + ' ' + w : w;
+      if (cand.length > maxChars) { out.push(line); line = w; } else line = cand;
+    }
+    if (line || !words.length) out.push(line);
+  }
+  return out.slice(-maxLines);
+}
+function drawStr(buf, cols, rows, font, x0, y0, s) {
+  for (let i = 0; i < s.length; i++) {
+    let code = s.charCodeAt(i);
+    if (code < 32 || code > 126) code = 63;
+    for (let r = 0; r < font.h; r++) {
+      const bits = parseInt(font.data.substr(((code - 32) * font.h + r) * 2, 2), 16);
+      for (let x = 0; x < font.w; x++) {
+        if ((bits >> (font.w - 1 - x)) & 1) {
+          const px = x0 + i * font.w + x, py = y0 + r;
+          if (px >= 0 && px < cols && py >= 0 && py < rows) buf[py * cols + px] = 1;
+        }
+      }
+    }
+  }
+}
+// Returns the buffer as programmed, the buffer as physically lit, and the lit pixel centres (z, y) in mm.
+function buildBuffer() {
+  const pr = PRESETS[P.preset], cols = pr.cols, rows = pr.rows, font = FONTS[pr.font];
+  const buf = new Uint8Array(cols * rows);
+  if (P.pattern === 'text') {
+    wrapText(P.text, Math.floor(cols / font.w), 4).forEach((ln, i) => drawStr(buf, cols, rows, font, 0, i * pr.lineH, ln));
+  } else if (P.pattern === 'grid') {
+    for (let v = 0; v < rows; v++) for (let u = 0; u < cols; u++) if (u % 6 === 0 || v % 6 === 0) buf[v * cols + u] = 1;
+  } else {
+    for (let u = 0; u < cols; u++) { buf[u] = 1; buf[(rows - 1) * cols + u] = 1; buf[(rows >> 1) * cols + u] = 1; }
+    for (let v = 0; v < rows; v++) { buf[v * cols] = 1; buf[v * cols + cols - 1] = 1; buf[v * cols + (cols >> 1)] = 1; }
+    const fy = Math.max(2, (rows >> 2) - (font.h >> 1));
+    drawStr(buf, cols, rows, font, 3, fy, 'E'); drawStr(buf, cols, rows, font, (cols >> 1) + 3, fy, 'F');
+    drawStr(buf, cols, rows, font, 3, fy + (rows >> 1), 'P'); drawStr(buf, cols, rows, font, (cols >> 1) + 3, fy + (rows >> 1), 'R');
+  }
+  const disp = new Uint8Array(cols * rows), lit = [];
+  const W = cols * pr.pitch, H = rows * pr.pitch;
+  for (let v = 0; v < rows; v++) for (let u = 0; u < cols; u++) {
+    let uu = u, vv = v;
+    if (P.rot180) { uu = cols - 1 - u; vv = rows - 1 - v; }
+    if (P.mirror) uu = cols - 1 - uu;
+    if (buf[vv * cols + uu]) {
+      disp[v * cols + u] = 1;
+      // Seen from the nose side the screen's left edge is toward the world (+z).
+      lit.push(P.scrZ + W / 2 - (u + 0.5) * pr.pitch, P.scrY + H / 2 - (v + 0.5) * pr.pitch);
+    }
+  }
+  return { buf, disp, lit: new Float64Array(lit), cols, rows };
+}
+
+// ---------------- Scene ----------------
+// Coordinates: x = toward the temple (right), y = up, z = forward (toward the world).
+// The cube is centred on the origin; its diagonal (the plane z = x) reflects light
+// travelling toward the nose (-x) back toward the eye (-z).
+const R_REFRACT = 0, R_ABSORB = 1, R_SPLIT = 2, R_PUPIL = 3;
+const OBJ_AIR = 0, OBJ_LENS = 1, OBJ_CUBE = 2;
+function plane(px, py, pz, nx, ny, nz, bound, role, obj, tag) {
+  return { k: 0, px, py, pz, nx, ny, nz, b: bound, role, obj: obj || 0, tag };
+}
+function buildScene(stage, o) {
+  const S = Object.assign({}, P, o || {});
+  const pr = PRESETS[S.preset];
+  const h = S.cube / 2;
+  const nd = nGlass(S.lensMat, 0.5876);
+  const R = S.lensF * (nd - 1);          // plano-convex: 1/f = (n-1)/R
+  const maxA = S.lensT < R ? Math.sqrt(R * R - (R - S.lensT) ** 2) : R;
+  const a = Math.min(S.lensD / 2, maxA * 0.999);
+  const sag = R - Math.sqrt(R * R - a * a);
+  const xNear = h + S.gap, xFar = xNear + S.lensT;
+  const flatX = S.lensFlat === 'screen' ? xFar : xNear;
+  const vertX = S.lensFlat === 'screen' ? xNear : xFar;
+  const s = Math.sign(vertX - flatX);
+  const capX = vertX - s * sag;
+  const xS = xFar + S.scrDist;
+  const W = pr.cols * pr.pitch, H = pr.rows * pr.pitch;
+  const hasLens = stage >= 2, hasCube = stage >= 3;
+  const surfs = [];
+  const sc = { S, stage, h, R, a, sag, nd, xNear, xFar, flatX, vertX, capX, xS, W, H, pr, hasLens, hasCube, surfs,
+    colors: COLORS[S.colorOverride || S.color], nL: 1.5, nC: 1.5 };
+
+  if (hasLens) {
+    const a2 = a * a + 1e-9;
+    surfs.push(plane(flatX, 0, 0, 1, 0, 0, (x, y, z) => y * y + z * z <= a2, R_REFRACT, OBJ_LENS, 'lensFlat'));
+    const lo = Math.min(vertX, capX) - 1e-9, hi = Math.max(vertX, capX) + 1e-9;
+    surfs.push({ k: 1, cx: vertX - s * R, R2: R * R, R, b: (x, y, z) => x >= lo && x <= hi && y * y + z * z <= a2,
+      role: R_REFRACT, obj: OBJ_LENS, tag: 'lensCurve' });
+    if (Math.abs(capX - flatX) > 0.01)
+      surfs.push({ k: 2, r2: a * a, x1: Math.min(capX, flatX), x2: Math.max(capX, flatX), role: R_ABSORB, tag: 'lensRim' });
+    if (S.mask > 0 && S.mask / 2 < a) {
+      const mr2 = (S.mask / 2) ** 2, mo2 = (a + 3) ** 2;
+      sc.maskX = xNear - Math.min(0.3, S.gap * 0.5);
+      surfs.push(plane(sc.maskX, 0, 0, 1, 0, 0, (x, y, z) => { const r = y * y + z * z; return r >= mr2 && r <= mo2; }, R_ABSORB, 0, 'mask'));
+    }
+  }
+  if (hasCube) {
+    const inF = (u, v) => Math.abs(u) <= h && Math.abs(v) <= h;
+    surfs.push(plane(h, 0, 0, 1, 0, 0, (x, y, z) => inF(y, z), R_REFRACT, OBJ_CUBE, 'cubeLens'));
+    surfs.push(plane(-h, 0, 0, -1, 0, 0, (x, y, z) => inF(y, z), S.blackNose ? R_ABSORB : R_REFRACT, OBJ_CUBE, 'cubeNose'));
+    surfs.push(plane(0, h, 0, 0, 1, 0, (x, y, z) => inF(x, z), S.blackTB ? R_ABSORB : R_REFRACT, OBJ_CUBE, 'cubeTop'));
+    surfs.push(plane(0, -h, 0, 0, -1, 0, (x, y, z) => inF(x, z), S.blackTB ? R_ABSORB : R_REFRACT, OBJ_CUBE, 'cubeBottom'));
+    surfs.push(plane(0, 0, h, 0, 0, 1, (x, y, z) => inF(x, y), R_REFRACT, OBJ_CUBE, 'cubeWorld'));
+    surfs.push(plane(0, 0, -h, 0, 0, -1, (x, y, z) => inF(x, y), R_REFRACT, OBJ_CUBE, 'cubeEye'));
+    const r = Math.SQRT1_2;
+    surfs.push(plane(0, 0, 0, -r, 0, r, (x, y, z) => Math.abs(x) <= h && Math.abs(y) <= h && Math.abs(z) <= h, R_SPLIT, 0, 'splitter'));
+  }
+  const mw = Math.max(S.lensD, pr.module[0]) / 2 + 2, mh = Math.max(S.lensD, pr.module[1]) / 2 + 2;
+  surfs.push(plane(xS, 0, 0, 1, 0, 0, (x, y, z) => Math.abs(y - S.scrY) <= mh && Math.abs(z - S.scrZ) <= mw, R_ABSORB, 0, 'screen'));
+
+  // Eye: looks along fwd; light arriving at it travels along -fwd.
+  let eye;
+  if (hasCube) eye = { c: [S.eyeX, S.eyeY, -h - S.relief], fwd: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0] };
+  else eye = { c: [-(h + S.relief), S.eyeY, -S.eyeX], fwd: [1, 0, 0], right: [0, 0, -1], up: [0, 1, 0] };
+  eye.pr2 = (S.pupil / 2) ** 2;
+  sc.eye = eye;
+  if (!S.noEye) {
+    const e = eye, ir2 = IRIS_R * IRIS_R;
+    surfs.push(plane(e.c[0], e.c[1], e.c[2], e.fwd[0], e.fwd[1], e.fwd[2], (x, y, z) => {
+      const dx = x - e.c[0], dy = y - e.c[1], dz = z - e.c[2]; return dx * dx + dy * dy + dz * dz <= ir2;
+    }, R_PUPIL, 0, 'pupil'));
+  }
+  // Disk the source rays are aimed at: the lens, or the pupil when there is no lens.
+  if (hasLens) sc.target = { c: [xFar, 0, 0], n: [1, 0, 0], u: [0, 1, 0], v: [0, 0, 1], r: S.targetR || a * 1.12 };
+  else sc.target = { c: eye.c, n: eye.fwd, u: eye.up, v: eye.right, r: Math.sqrt(eye.pr2) * 1.05 };
+  sc.target.area = Math.PI * sc.target.r ** 2;
+  return sc;
+}
+
+// ---------------- Ray tracing ----------------
+function hitT(s, ox, oy, oz, dx, dy, dz) {
+  if (s.k === 0) {
+    const den = dx * s.nx + dy * s.ny + dz * s.nz;
+    if (den > -1e-12 && den < 1e-12) return Infinity;
+    const t = ((s.px - ox) * s.nx + (s.py - oy) * s.ny + (s.pz - oz) * s.nz) / den;
+    if (t <= 1e-7 || !s.b(ox + dx * t, oy + dy * t, oz + dz * t)) return Infinity;
+    return t;
+  }
+  if (s.k === 1) {
+    const lx = ox - s.cx, b = lx * dx + oy * dy + oz * dz, c = lx * lx + oy * oy + oz * oz - s.R2;
+    const disc = b * b - c;
+    if (disc < 0) return Infinity;
+    const sq = Math.sqrt(disc);
+    let t = -b - sq;
+    if (t > 1e-6 && s.b(ox + dx * t, oy + dy * t, oz + dz * t)) return t;
+    t = -b + sq;
+    if (t > 1e-6 && s.b(ox + dx * t, oy + dy * t, oz + dz * t)) return t;
+    return Infinity;
+  }
+  const A = dy * dy + dz * dz;
+  if (A < 1e-14) return Infinity;
+  const B = oy * dy + oz * dz, C = oy * oy + oz * oz - s.r2, disc = B * B - A * C;
+  if (disc < 0) return Infinity;
+  const sq = Math.sqrt(disc);
+  for (const t of [(-B - sq) / A, (-B + sq) / A]) {
+    if (t > 1e-6) { const x = ox + dx * t; if (x >= s.x1 && x <= s.x2) return t; }
+  }
+  return Infinity;
+}
+function normalAt(s, x, y, z, out) {
+  if (s.k === 0) { out[0] = s.nx; out[1] = s.ny; out[2] = s.nz; }
+  else if (s.k === 1) { out[0] = (x - s.cx) / s.R; out[1] = y / s.R; out[2] = z / s.R; }
+  else { const r = Math.hypot(y, z) || 1; out[0] = 0; out[1] = y / r; out[2] = z / r; }
+  return out;
+}
+function nearest(sc, ox, oy, oz, dx, dy, dz, last, med) {
+  const surfs = sc.surfs;
+  let best = Infinity, bi = -1;
+  for (let i = 0; i < surfs.length; i++) {
+    const s = surfs[i];
+    if ((i === last && s.k !== 1) || (s.role === R_SPLIT && med !== OBJ_CUBE)) continue;
+    const t = hitT(s, ox, oy, oz, dx, dy, dz);
+    if (t < best) { best = t; bi = i; }
+  }
+  return [bi, best];
+}
+// Refraction / reflection at a glass surface. Returns {tir, R, t:[dx,dy,dz] refracted, r:[...] reflected}.
+const NRM = [0, 0, 0];
+function interact(s, x, y, z, dx, dy, dz, n1, n2) {
+  normalAt(s, x, y, z, NRM);
+  let nx = NRM[0], ny = NRM[1], nz = NRM[2];
+  let cosi = -(nx * dx + ny * dy + nz * dz);
+  if (cosi < 0) { nx = -nx; ny = -ny; nz = -nz; cosi = -cosi; }
+  const r = [dx + 2 * cosi * nx, dy + 2 * cosi * ny, dz + 2 * cosi * nz];
+  const eta = n1 / n2, k = 1 - eta * eta * (1 - cosi * cosi);
+  if (k < 0) return { tir: true, R: 1, r };
+  const cost = Math.sqrt(k);
+  const rs = (n1 * cosi - n2 * cost) / (n1 * cosi + n2 * cost), rp = (n1 * cost - n2 * cosi) / (n1 * cost + n2 * cosi);
+  const f = eta * cosi - cost;
+  return { tir: false, R: (rs * rs + rp * rp) / 2, r, t: [eta * dx + f * nx, eta * dy + f * ny, eta * dz + f * nz] };
+}
+function nOfObj(sc, obj) { return obj === OBJ_LENS ? sc.nL : obj === OBJ_CUBE ? sc.nC : 1; }
+function setWavelength(sc, lam) { sc.nL = nGlass(sc.S.lensMat, lam); sc.nC = nGlass(sc.S.cubeMat, lam); }
+function pupilLocal(sc, x, y, z, dx, dy, dz) {
+  const e = sc.eye, rx = x - e.c[0], ry = y - e.c[1], rz = z - e.c[2];
+  const dl = -(dx * e.fwd[0] + dy * e.fwd[1] + dz * e.fwd[2]);
+  if (dl <= 0) return null;  // hit from behind
+  const px = rx * e.right[0] + ry * e.right[1] + rz * e.right[2];
+  const py = rx * e.up[0] + ry * e.up[1] + rz * e.up[2];
+  if (px * px + py * py > e.pr2) return null;  // stopped by the iris
+  return { px, py, ux: (dx * e.right[0] + dy * e.right[1] + dz * e.right[2]) / dl, uy: (dx * e.up[0] + dy * e.up[1] + dz * e.up[2]) / dl };
+}
+// One Monte Carlo path. primary = follow only the designed path (splitter reflects, no stray reflections).
+function traceOne(sc, ox, oy, oz, dx, dy, dz, ghosts, primary) {
+  let med = OBJ_AIR, last = -1;
+  for (let bounce = 0; bounce < 40; bounce++) {
+    const [bi, t] = nearest(sc, ox, oy, oz, dx, dy, dz, last, med);
+    if (bi < 0) return null;
+    const s = sc.surfs[bi], x = ox + dx * t, y = oy + dy * t, z = oz + dz * t;
+    if (s.role === R_ABSORB) return null;
+    if (s.role === R_PUPIL) return pupilLocal(sc, x, y, z, dx, dy, dz);
+    if (s.role === R_SPLIT) {
+      if (primary || Math.random() < 0.5) { const d = dx * s.nx + dz * s.nz; dx -= 2 * d * s.nx; dz -= 2 * d * s.nz; }
+    } else {
+      const entering = med !== s.obj, n1 = nOfObj(sc, med), n2 = entering ? nOfObj(sc, s.obj) : 1;
+      const it = interact(s, x, y, z, dx, dy, dz, n1, n2);
+      if (it.tir || (ghosts && !primary && Math.random() < it.R)) { [dx, dy, dz] = it.r; }
+      else { [dx, dy, dz] = it.t; med = entering ? s.obj : OBJ_AIR; }
+    }
+    const l = Math.hypot(dx, dy, dz); dx /= l; dy /= l; dz /= l;
+    ox = x; oy = y; oz = z; last = bi;
+  }
+  return null;
+}
+// Branching trace for the diagram. Collects polylines with their share of the light.
+// stray = the path took a partial (Fresnel) reflection, i.e. it can only form a ghost.
+function traceTree(sc, o, d, med, last, w, depth, pts, out, ghosts, Aeye, stray) {
+  if (depth > 16 || w < 0.004) return;
+  const [bi, t] = nearest(sc, o[0], o[1], o[2], d[0], d[1], d[2], last, med);
+  if (bi < 0) { out.push({ pts: pts.concat([[o[0] + d[0] * 70, o[1] + d[1] * 70, o[2] + d[2] * 70]]), w, fate: 'escape', stray }); return; }
+  const s = sc.surfs[bi], p = [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t], np = pts.concat([p]);
+  if (s.role === R_ABSORB) { out.push({ pts: np, w, fate: 'absorb', stray }); return; }
+  if (s.role === R_PUPIL) {
+    const h = pupilLocal(sc, p[0], p[1], p[2], d[0], d[1], d[2]);
+    if (!h) { out.push({ pts: np, w, fate: 'absorb', stray }); return; }
+    // Draw the ray inside the eye onto a 22 mm deep retina.
+    const e = sc.eye, Ld = 22, X = (h.px + EYE_L * (h.ux - h.px * (1 / EYE_L + Aeye))) * Ld / EYE_L,
+      Y = (h.py + EYE_L * (h.uy - h.py * (1 / EYE_L + Aeye))) * Ld / EYE_L;
+    const rp = [0, 1, 2].map(i => e.c[i] - e.fwd[i] * Ld + e.right[i] * X + e.up[i] * Y);
+    out.push({ pts: np.concat([rp]), w, fate: 'eye', stray });
+    return;
+  }
+  if (s.role === R_SPLIT) {
+    const dd = d[0] * s.nx + d[2] * s.nz;
+    traceTree(sc, p, [d[0] - 2 * dd * s.nx, d[1], d[2] - 2 * dd * s.nz], med, bi, w * 0.5, depth + 1, np, out, ghosts, Aeye, stray);
+    traceTree(sc, p, d, med, bi, w * 0.5, depth + 1, np, out, ghosts, Aeye, stray);
+    return;
+  }
+  const entering = med !== s.obj, n1 = nOfObj(sc, med), n2 = entering ? nOfObj(sc, s.obj) : 1;
+  const it = interact(s, p[0], p[1], p[2], d[0], d[1], d[2], n1, n2);
+  const norm = v => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; };
+  if (it.tir) { traceTree(sc, p, norm(it.r), med, bi, w, depth + 1, np, out, ghosts, Aeye, stray); return; }
+  traceTree(sc, p, norm(it.t), entering ? s.obj : OBJ_AIR, bi, w, depth + 1, np, out, ghosts, Aeye, stray);
+  // One level of partial reflection, kept at full weight so ghost paths stay visible.
+  if (ghosts && !stray) traceTree(sc, p, norm(it.r), med, bi, w, depth + 1, np, out, ghosts, Aeye, true);
+}
+
+// ---------------- Analysis: focus, blur, brightness ----------------
+const RAD2ARCMIN = 180 / Math.PI * 60, RAD2DEG = 180 / Math.PI;
+function collectHits(sc, z0, y0, N, onlyMid) {
+  const T = sc.target, hits = [], cell = (2 * T.r / N) ** 2;
+  const sx = sc.xS - 1e-4, mid = Math.floor(sc.colors.length / 2);
+  sc.colors.forEach((col, ci) => {
+    if (onlyMid && ci !== mid) return;
+    setWavelength(sc, col.l);
+    for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+      const a = ((i + 0.5) / N) * 2 - 1, b = ((j + 0.5) / N) * 2 - 1;
+      if (a * a + b * b > 1) continue;
+      const tx = T.c[0] + (T.u[0] * a + T.v[0] * b) * T.r, ty = T.c[1] + (T.u[1] * a + T.v[1] * b) * T.r,
+        tz = T.c[2] + (T.u[2] * a + T.v[2] * b) * T.r;
+      let dx = tx - sx, dy = ty - y0, dz = tz - z0;
+      const d2 = dx * dx + dy * dy + dz * dz, l = Math.sqrt(d2);
+      dx /= l; dy /= l; dz /= l;
+      if (dx >= 0) continue;
+      const w = -dx * Math.abs(dx * T.n[0] + dy * T.n[1] + dz * T.n[2]) * cell / d2;
+      const h = traceOne(sc, sx, y0, z0, dx, dy, dz, false, true);
+      if (h) { h.w = w; h.ci = ci; h.a = a * T.r; h.b = b * T.r; hits.push(h); }
+    }
+  });
+  return hits;
+}
+// For a grid of screen positions, the small disk on the lens whose rays reach the pupil.
+// The eye view aims most of its rays there (importance sampling).
+function buildImportance(sc) {
+  const gx = 9, gy = 5, T = sc.target, cells = [], N = 19, step = 2 * T.r / N;
+  for (let j = 0; j < gy; j++) for (let i = 0; i < gx; i++) {
+    const z = sc.S.scrZ + sc.W / 2 - (i + 0.5) / gx * sc.W, y = sc.S.scrY + sc.H / 2 - (j + 0.5) / gy * sc.H;
+    const hits = collectHits(sc, z, y, N, true);
+    if (!hits.length) { cells.push(null); continue; }
+    let ca = 0, cb = 0;
+    for (const h of hits) { ca += h.a; cb += h.b; }
+    ca /= hits.length; cb /= hits.length;
+    let r = 0;
+    for (const h of hits) r = Math.max(r, Math.hypot(h.a - ca, h.b - cb));
+    r += step * 1.5 + Math.max(sc.W / gx, sc.H / gy) * 0.5;
+    cells.push({ ca, cb, r, r2: r * r, pdf: 1 / (Math.PI * r * r) });
+  }
+  sc.imp = { gx, gy, cells };
+}
+// Vergence of the light at the eye (1/mm): >0 diverging (virtual image 1/A away), <0 converging.
+function vergence(hits, ci) {
+  let sw = 0, mpx = 0, mpy = 0, mux = 0, muy = 0;
+  for (const h of hits) if (ci == null || h.ci === ci) { sw += h.w; mpx += h.w * h.px; mpy += h.w * h.py; mux += h.w * h.ux; muy += h.w * h.uy; }
+  if (sw <= 0) return NaN;
+  mpx /= sw; mpy /= sw; mux /= sw; muy /= sw;
+  let num = 0, den = 0;
+  for (const h of hits) if (ci == null || h.ci === ci) {
+    const ax = h.px - mpx, ay = h.py - mpy;
+    num += h.w * (ax * (h.ux - mux) + ay * (h.uy - muy)); den += h.w * (ax * ax + ay * ay);
+  }
+  return den > 1e-9 ? num / den : NaN;
+}
+// Where each ray lands, as a visual angle (rad), for an eye focused with extra power A (1/mm).
+function spotStats(hits, A, nc) {
+  let sw = 0, cx = 0, cy = 0;
+  const cc = Array.from({ length: nc }, () => [0, 0, 0]);
+  for (const h of hits) {
+    const ax = A * h.px - h.ux, ay = A * h.py - h.uy;
+    sw += h.w; cx += h.w * ax; cy += h.w * ay;
+    cc[h.ci][0] += h.w * ax; cc[h.ci][1] += h.w * ay; cc[h.ci][2] += h.w;
+  }
+  if (sw <= 0) return { flux: 0, rms: NaN, cx: NaN, cy: NaN, lat: NaN };
+  cx /= sw; cy /= sw;
+  let r2 = 0;
+  for (const h of hits) { const ax = A * h.px - h.ux - cx, ay = A * h.py - h.uy - cy; r2 += h.w * (ax * ax + ay * ay); }
+  let lat = 0;
+  const cents = cc.filter(c => c[2] > 0).map(c => [c[0] / c[2], c[1] / c[2]]);
+  for (const a of cents) for (const b of cents) lat = Math.max(lat, Math.hypot(a[0] - b[0], a[1] - b[1]));
+  return { flux: sw, rms: Math.sqrt(r2 / sw) * RAD2ARCMIN, cx: cx * RAD2DEG, cy: cy * RAD2DEG, lat: lat * RAD2ARCMIN };
+}
+function analyze(sc) {
+  const pr = sc.pr, S = sc.S;
+  const zs = [S.scrZ, S.scrZ + sc.W / 2 - pr.pitch * 3, S.scrZ - sc.W / 2 + pr.pitch * 3];
+  const fields = zs.map(z => ({ z, hits: collectHits(sc, z, S.scrY, 35) }));
+  const mid = Math.floor(sc.colors.length / 2);
+  fields.forEach(f => { f.verg = vergence(f.hits, mid); });
+  const Astar = fields[0].verg;
+  const Aeye = S.focusMode === 'manual' ? S.focusD / 1000 : (isFinite(Astar) ? Math.min(Math.max(Astar, 0), S.maxAccom / 1000) : 0);
+  fields.forEach(f => Object.assign(f, spotStats(f.hits, Aeye, sc.colors.length)));
+  // Angular size of one OLED pixel, from two points 0.5 mm either side of the centre.
+  const [c, e1, e2] = fields;
+  let pixDeg = NaN;
+  const near = [0.5, -0.5].map(dz => spotStats(collectHits(sc, S.scrZ + dz, S.scrY, 21), Aeye, sc.colors.length));
+  if (near[0].flux > 0 && near[1].flux > 0) pixDeg = Math.abs(near[0].cx - near[1].cx) * pr.pitch;
+  else if (sc.hasLens) pixDeg = Math.atan(pr.pitch / S.lensF) * RAD2DEG;
+  return { fields, Astar, Aeye, pixDeg };
+}
+// Screen-to-lens distances that make the centre text look targets[i] dioptres away (0 = infinity).
+// Scans outward from the lens because past the focal point the light can cross before the eye.
+function solveScreen(targets) {
+  const f = d => {
+    const sc = buildScene(4, { scrDist: d, eyeX: 0, eyeY: 0, pupil: 6, relief: 15, scrY: 0, scrZ: 0, colorOverride: 'mono', targetR: 2 });
+    return vergence(collectHits(sc, 0, 0, 11)) * 1000;
+  };
+  const key = JSON.stringify(['lensF', 'lensD', 'lensT', 'lensMat', 'lensFlat', 'gap', 'cube', 'cubeMat', 'mask'].map(k => P[k]).concat(targets));
+  if (SOLVE_CACHE.key === key) return SOLVE_CACHE.val;
+  const ds = [], vs = [];
+  for (let d = Math.max(1, P.lensF * 0.4); d <= Math.max(60, P.lensF * 2); d += 0.5) { ds.push(d); vs.push(f(d)); }
+  const val = targets.map(T => {
+    for (let i = 1; i < ds.length; i++) {
+      if (!(vs[i - 1] - T > 0 && vs[i] - T <= 0)) continue;
+      let lo = ds[i - 1], hi = ds[i];
+      for (let k = 0; k < 20; k++) { const m = (lo + hi) / 2; if (f(m) - T > 0) lo = m; else hi = m; }
+      return (lo + hi) / 2;
+    }
+    return NaN;
+  });
+  SOLVE_CACHE.key = key; SOLVE_CACHE.val = val;
+  return val;
+}
+const SOLVE_CACHE = {};
+
+// ---------------- Ray diagram ----------------
+const dg = document.getElementById('diagram'), dctx = dg.getContext('2d');
+const VIEW = { fit: null, zoom: 1, panX: 0, panZ: 0 };
+const FIELD_COLORS = ['#ffd93d', '#ff7b54', '#4dd4ff'];
+function fitView(sc) {
+  const h = sc.h, e = sc.eye, xs = [sc.xS + 4, -h - 4], zs = [h + 10, -h - 4];
+  for (const k of [-1, 1]) { xs.push(e.c[0] - e.fwd[0] * 24 + k * 13 * Math.abs(e.right[0])); zs.push(e.c[2] - e.fwd[2] * 24 + k * 13 * Math.abs(e.right[2])); }
+  xs.push(sc.xNear - 6);
+  zs.push(sc.pr.module[0] / 2 + 3, -(sc.pr.module[0] / 2 + 3));
+  if (sc.stage <= 2) zs.push(18, -18);
+  VIEW.fit = { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) };
+}
+function drawDiagram() {
+  const sc = DIAG_SC, S = sc.S, dpr = window.devicePixelRatio || 1;
+  const cw = dg.clientWidth, ch = Math.round(cw * 0.78);
+  dg.width = cw * dpr; dg.height = ch * dpr; dg.style.height = ch + 'px';
+  const c = dctx;
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.fillStyle = '#05070b'; c.fillRect(0, 0, cw, ch);
+  const F = VIEW.fit, base = Math.min((cw - 30) / (F.x1 - F.x0), (ch - 40) / (F.z1 - F.z0));
+  const s = base * VIEW.zoom, mx = (F.x0 + F.x1) / 2 + VIEW.panX, mz = (F.z0 + F.z1) / 2 + VIEW.panZ;
+  const X = x => cw / 2 + (x - mx) * s, Y = z => ch / 2 + 6 - (z - mz) * s;
+  VIEW.s = s; VIEW.X = X; VIEW.Y = Y;
+  const line = (pts, col, wdt, dash) => {
+    c.strokeStyle = col; c.lineWidth = wdt; c.setLineDash(dash || []); c.beginPath();
+    pts.forEach((p, i) => i ? c.lineTo(X(p[0]), Y(p[1])) : c.moveTo(X(p[0]), Y(p[1]))); c.stroke(); c.setLineDash([]);
+  };
+  const text = (t, x, z, col, align) => { c.fillStyle = col || '#8b94a5'; c.font = '11px Segoe UI'; c.textAlign = align || 'center'; c.fillText(t, X(x), Y(z)); };
+
+  // 1 mm grid
+  c.strokeStyle = 'rgba(255,255,255,0.035)'; c.lineWidth = 1;
+  const g = s >= 6 ? 1 : 5;
+  for (let x = Math.floor((mx - cw / 2 / s) / g) * g; x < mx + cw / 2 / s; x += g) { c.beginPath(); c.moveTo(X(x), 0); c.lineTo(X(x), ch); c.stroke(); }
+  for (let z = Math.floor((mz - ch / 2 / s) / g) * g; z < mz + ch / 2 / s; z += g) { c.beginPath(); c.moveTo(0, Y(z)); c.lineTo(cw, Y(z)); c.stroke(); }
+  c.fillStyle = '#8b94a5'; c.font = '11px Segoe UI'; c.textAlign = 'left';
+  c.fillText('↑ world (straight ahead)', 8, 14); c.fillText('← nose side', 8, 30); c.textAlign = 'right'; c.fillText('temple / arm side →', cw - 8, 30);
+  c.fillText('grid: ' + g + ' mm', cw - 8, ch - 8);
+
+  const h = sc.h;
+  // Cube
+  if (sc.hasCube) {
+    c.fillStyle = 'rgba(120,180,255,0.10)'; c.fillRect(X(-h), Y(h), 2 * h * s, 2 * h * s);
+    line([[-h, -h], [h, -h], [h, h], [-h, h], [-h, -h]], 'rgba(150,200,255,0.7)', 1.2);
+    line([[-h, -h], [h, h]], 'rgba(200,230,255,0.9)', 1.5, [4, 3]);
+    if (S.blackNose) line([[-h, -h], [-h, h]], '#000', 4), line([[-h, -h], [-h, h]], '#555', 1);
+    text('cube ' + S.cube + ' mm', -h - 0.5, h + 1.5, '#9cc8ff', 'right');
+    if (S.blackTB) text('(top/bottom blackened)', -h - 0.5, h + 4, '#777', 'right');
+  } else {
+    line([[-h, -h], [h, -h], [h, h], [-h, h], [-h, -h]], 'rgba(150,200,255,0.18)', 1, [3, 4]);
+    text('(cube: step 3)', 0, 0, '#445');
+  }
+  // Lens
+  if (sc.hasLens) {
+    const sgn = Math.sign(sc.vertX - sc.flatX), cx = sc.vertX - sgn * sc.R, tm = Math.asin(sc.a / sc.R), pts = [[sc.flatX, -sc.a], [sc.flatX, sc.a]];
+    for (let i = 0; i <= 40; i++) { const th = tm - 2 * tm * i / 40; pts.push([cx + sgn * sc.R * Math.cos(th), sc.R * Math.sin(th)]); }
+    pts.push([sc.flatX, -sc.a]);
+    c.fillStyle = 'rgba(120,200,255,0.16)'; c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(X(p[0]), Y(p[1])) : c.moveTo(X(p[0]), Y(p[1]))); c.fill();
+    line(pts, 'rgba(150,215,255,0.85)', 1.3);
+    text('lens f=' + S.lensF, (sc.xNear + sc.xFar) / 2, sc.a + 1.5, '#9cd8ff');
+    if (sc.maskX != null) { line([[sc.maskX, S.mask / 2], [sc.maskX, sc.a + 2]], '#aaa', 2.5); line([[sc.maskX, -S.mask / 2], [sc.maskX, -sc.a - 2]], '#aaa', 2.5); }
+  }
+  // Screen module
+  const pr = sc.pr, mw = pr.module[0] / 2;
+  c.fillStyle = '#1b1f27'; c.fillRect(X(sc.xS), Y(S.scrZ + mw), 2.5 * s, 2 * mw * s);
+  const oc = sc.colors.length > 1 ? '#fff' : `rgb(${sc.colors[0].c.map(v => Math.round(v * 255)).join(',')})`;
+  line([[sc.xS, S.scrZ - sc.W / 2], [sc.xS, S.scrZ + sc.W / 2]], oc, 3);
+  text('OLED', sc.xS + 1.2, S.scrZ + mw + 1.5, '#ddd');
+  // Dimension: screen to lens
+  if (sc.hasLens) {
+    const zd = -Math.max(sc.a, mw) - 3;
+    line([[sc.xFar, zd], [sc.xS, zd]], '#ffd93d', 1); line([[sc.xFar, zd - 0.8], [sc.xFar, zd + 0.8]], '#ffd93d', 1); line([[sc.xS, zd - 0.8], [sc.xS, zd + 0.8]], '#ffd93d', 1);
+    text(S.scrDist.toFixed(1) + ' mm', (sc.xFar + sc.xS) / 2, zd - 2.2, '#ffd93d');
+  }
+  // Rays
+  const showEye = !S.noEye;
+  const field = [S.scrZ + sc.W / 2 - pr.pitch / 2, S.scrZ, S.scrZ - sc.W / 2 + pr.pitch / 2];
+  const order = [1, 2, 0];
+  setWavelength(sc, 0.55);
+  for (const fi of order) {
+    const z0 = field[fi], out = [], N = 25;
+    for (let i = 0; i < N; i++) {
+      let tx, tz;
+      if (sc.hasLens) { tx = sc.xFar; tz = -sc.a * 1.12 + 2 * sc.a * 1.12 * i / (N - 1); }
+      else { const th = (-55 + 110 * i / (N - 1)) * Math.PI / 180; tx = sc.xS - 20; tz = z0 - 20 * Math.tan(th); }
+      const d = [tx - sc.xS, 0, tz - z0], l = Math.hypot(d[0], d[2]);
+      traceTree(sc, [sc.xS - 1e-4, S.scrY, z0], [d[0] / l, 0, d[2] / l], OBJ_AIR, -1, 1, 0, [[sc.xS, S.scrY, z0]], out, S.ghosts, DIAG_AEYE, false);
+    }
+    for (const r of out) {
+      const pts = r.pts.map(p => [p[0], p[2]]);
+      if (r.stray) {
+        // Ghost paths are only drawn when they actually reach the retina.
+        if (r.fate !== 'eye') continue;
+        c.globalAlpha = 0.9; line(pts, '#d17bff', 1.1, [3, 2]); c.globalAlpha = 1;
+        continue;
+      }
+      c.globalAlpha = r.fate === 'eye' ? 0.95 : 0.1 + 0.3 * Math.min(1, r.w);
+      line(pts, FIELD_COLORS[fi], r.fate === 'eye' ? 1.4 : 0.8);
+    }
+    c.globalAlpha = 1;
+  }
+  // Eye
+  if (showEye) {
+    const e = sc.eye, ec = [e.c[0] - e.fwd[0] * 11, e.c[2] - e.fwd[2] * 11], rr = 11.5;
+    c.strokeStyle = '#9aa3b5'; c.lineWidth = 1.3; c.beginPath(); c.arc(X(ec[0]), Y(ec[1]), rr * s, 0, Math.PI * 2); c.stroke();
+    const back = Math.atan2(-(-e.fwd[2]), -e.fwd[0]);
+    c.strokeStyle = '#ff5c8a'; c.lineWidth = 3; c.beginPath(); c.arc(X(ec[0]), Y(ec[1]), rr * s, back - 0.7, back + 0.7); c.stroke();
+    const pr2 = S.pupil / 2, R2 = [e.right[0], e.right[2]];
+    for (const k of [-1, 1]) line([[e.c[0] + R2[0] * k * pr2, e.c[2] + R2[1] * k * pr2], [e.c[0] + R2[0] * k * IRIS_R, e.c[2] + R2[1] * k * IRIS_R]], '#c9a26b', 3);
+    if (e.fwd[2]) text('your eye (pupil ' + S.pupil + ' mm)', ec[0] + rr + 1.5, ec[1], '#bbb', 'left');
+    else text('your eye (pupil ' + S.pupil + ' mm)', ec[0], ec[1] - rr - 3, '#bbb');
+    text('retina', ec[0] - e.fwd[0] * 13, ec[1] - e.fwd[2] * 13 - 3, '#ff5c8a');
+    if (sc.hasCube) {
+      const xd = -h - 2.5;
+      line([[xd, -h], [xd, e.c[2]]], '#7fd1a0', 1);
+      text('eye relief ' + S.relief + ' mm', xd - 0.6, (-h + e.c[2]) / 2, '#7fd1a0', 'right');
+    }
+  }
+}
+
+// ---------------- Eye view (Monte Carlo render of the retina image) ----------------
+const ev = document.getElementById('eyeview'), ectx = ev.getContext('2d');
+const EW = 480, EH = 270, SCALE = ev.width / EW;  // accumulate coarse bins, draw smoothed at full size
+const off = document.createElement('canvas'); off.width = EW; off.height = EH;
+const octx = off.getContext('2d'), IMG = octx.createImageData(EW, EH);
+let ACC = new Float32Array(EW * EH * 3), RAYS = 0, HITS = 0, EXPO = 1, FRAME = 0;
+let SC = null, BUF = null, AN = null, DIAG_SC = null, DIAG_AEYE = 0, SOLVED = {};
+const fovDeg = () => 48 / +P.zoom;
+function resetAccum() { ACC.fill(0); RAYS = 0; HITS = 0; FRAME = 0; }
+function traceBatch(n) {
+  const sc = SC, lit = BUF.lit, nl = lit.length / 2;
+  RAYS += n;
+  if (!nl) return;
+  const T = sc.target, pw = sc.pr.pitch * PIXEL_FILL, sx = sc.xS - 1e-4, nc = sc.colors.length;
+  const A = AN.Aeye, k = RAD2DEG / (fovDeg() / EW), IA = BUF.impA, IB = BUF.impB, IR = BUF.impR, pU = 1 / T.area, r2T = T.r * T.r;
+  for (let i = 0; i < n; i++) {
+    const li = (Math.random() * nl) | 0;
+    const z0 = lit[2 * li] + (Math.random() - 0.5) * pw, y0 = lit[2 * li + 1] + (Math.random() - 0.5) * pw;
+    // 75% of rays aim at the part of the lens that feeds the pupil, 25% anywhere on the lens
+    // (keeps ghosts and stray paths); the weights below keep the mix unbiased.
+    const ir = IR[li], focused = ir > 0 && Math.random() < 0.75;
+    const rr = (focused ? ir : T.r) * Math.sqrt(Math.random()), th = 2 * Math.PI * Math.random();
+    const a = rr * Math.cos(th) + (focused ? IA[li] : 0), b = rr * Math.sin(th) + (focused ? IB[li] : 0);
+    let pdf = a * a + b * b <= r2T ? pU : 0;
+    if (ir > 0) { const da = a - IA[li], db = b - IB[li]; pdf = 0.25 * pdf + (da * da + db * db <= ir * ir ? 0.75 / (Math.PI * ir * ir) : 0); }
+    let dx = T.c[0] + T.u[0] * a + T.v[0] * b - sx, dy = T.c[1] + T.u[1] * a + T.v[1] * b - y0, dz = T.c[2] + T.u[2] * a + T.v[2] * b - z0;
+    const d2 = dx * dx + dy * dy + dz * dz, l = Math.sqrt(d2);
+    dx /= l; dy /= l; dz /= l;
+    if (dx >= 0) continue;
+    const w = -dx * Math.abs(dx * T.n[0] + dy * T.n[1] + dz * T.n[2]) / (d2 * pdf);
+    const ci = (Math.random() * nc) | 0;
+    sc.nL = sc.nLs[ci]; sc.nC = sc.nCs[ci];
+    const h = traceOne(sc, sx, y0, z0, dx, dy, dz, P.ghosts, false);
+    if (!h) continue;
+    HITS++;
+    const fx = EW / 2 + (A * h.px - h.ux) * k - 0.5, fy = EH / 2 - (A * h.py - h.uy) * k - 0.5;
+    const ix = Math.floor(fx), iy = Math.floor(fy);
+    if (ix < 0 || iy < 0 || ix >= EW - 1 || iy >= EH - 1) continue;
+    // Bilinear splat into the four nearest bins.
+    const u = fx - ix, v = fy - iy, col = sc.colors[ci].c, j = (iy * EW + ix) * 3;
+    const ws = [(1 - u) * (1 - v) * w, u * (1 - v) * w, (1 - u) * v * w, u * v * w], js = [j, j + 3, j + EW * 3, j + EW * 3 + 3];
+    for (let q = 0; q < 4; q++) { ACC[js[q]] += ws[q] * col[0]; ACC[js[q] + 1] += ws[q] * col[1]; ACC[js[q] + 2] += ws[q] * col[2]; }
+  }
+}
+// Light 3x3 blur at display time; one bin is about a quarter of an OLED pixel, so text detail is kept.
+const BLUR = new Float32Array(EW * EH * 3);
+function blurAcc() {
+  for (let y = 0; y < EH; y++) for (let x = 0; x < EW; x++) {
+    for (let c = 0; c < 3; c++) {
+      let s = 0, ws = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const yy = y + dy; if (yy < 0 || yy >= EH) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx; if (xx < 0 || xx >= EW) continue;
+          const w = (dx ? 1 : 2) * (dy ? 1 : 2);
+          s += ACC[(yy * EW + xx) * 3 + c] * w; ws += w;
+        }
+      }
+      BLUR[(y * EW + x) * 3 + c] = s / ws;
+    }
+  }
+}
+function autoExposure() {
+  const vals = [];
+  for (let i = 0; i < BLUR.length; i += 9) { const v = Math.max(BLUR[i], BLUR[i + 1], BLUR[i + 2]); if (v > 0) vals.push(v); }
+  if (vals.length < 20) return;
+  vals.sort((a, b) => a - b);
+  EXPO = 1 / vals[Math.floor(vals.length * 0.985)];
+}
+function drawEye() {
+  blurAcc();
+  if (!P.lockExp) autoExposure();
+  const d = IMG.data, m = EXPO * P.bright, B = BLUR;
+  for (let i = 0, j = 0; i < B.length; i += 3, j += 4) {
+    d[j] = 255 * Math.pow(Math.min(1, B[i] * m), 0.4545);
+    d[j + 1] = 255 * Math.pow(Math.min(1, B[i + 1] * m), 0.4545);
+    d[j + 2] = 255 * Math.pow(Math.min(1, B[i + 2] * m), 0.4545);
+    d[j + 3] = 255;
+  }
+  octx.putImageData(IMG, 0, 0);
+  ectx.imageSmoothingEnabled = true; ectx.imageSmoothingQuality = 'high';
+  ectx.drawImage(off, 0, 0, ev.width, ev.height);
+  const VW = ev.width, VH = ev.height, dpp = fovDeg() / VW, step = +P.zoom >= 4 ? 1 : 5;
+  ectx.strokeStyle = 'rgba(255,255,255,0.07)'; ectx.lineWidth = 1;
+  for (let g = -60; g <= 60; g += step) {
+    const x = VW / 2 + g / dpp, y = VH / 2 - g / dpp;
+    ectx.beginPath(); ectx.moveTo(x, 0); ectx.lineTo(x, VH); ectx.stroke();
+    ectx.beginPath(); ectx.moveTo(0, y); ectx.lineTo(VW, y); ectx.stroke();
+  }
+  ectx.strokeStyle = 'rgba(255,217,61,0.5)';
+  ectx.beginPath(); ectx.moveTo(VW / 2 - 8, VH / 2); ectx.lineTo(VW / 2 + 8, VH / 2); ectx.moveTo(VW / 2, VH / 2 - 8); ectx.lineTo(VW / 2, VH / 2 + 8); ectx.stroke();
+  ectx.fillStyle = 'rgba(200,200,200,0.7)'; ectx.font = '24px Segoe UI'; ectx.textAlign = 'left';
+  ectx.fillText(`grid: ${step}°   + = straight ahead`, 12, VH - 14);
+  const pct = Math.min(100, RAYS / (+P.quality * 1e6) * 100);
+  document.getElementById('eyeStat').textContent =
+    `${(RAYS / 1e6).toFixed(2)}M rays traced (${pct.toFixed(0)}%), ${HITS.toLocaleString()} reached the pupil · eye focused at ${(AN.Aeye * 1000).toFixed(2)} D` +
+    (AN.Aeye > 0 ? ` (${fmtDist(AN.Aeye * 1000)})` : ' (relaxed, far away)') + ' · Brightness auto-scaled' + (P.lockExp ? ' (locked)' : '');
+}
+let LOOP_T = 0;
+function loop() {
+  if (SC && RAYS < +P.quality * 1e6) {
+    const t0 = performance.now();
+    while (performance.now() - t0 < 30) traceBatch(2000);
+    FRAME++;
+    if (t0 - LOOP_T > 120 || RAYS >= +P.quality * 1e6) { drawEye(); LOOP_T = t0; }
+  }
+  setTimeout(loop, 4);
+}
+// Per lit pixel: the importance disk interpolated from the grid in buildImportance.
+function pixelImportance(sc) {
+  const { gx, gy, cells } = sc.imp, lit = BUF.lit, n = lit.length / 2;
+  BUF.impA = new Float64Array(n); BUF.impB = new Float64Array(n); BUF.impR = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const fi = Math.min(gx - 1, Math.max(0, (sc.W / 2 - (lit[2 * i] - P.scrZ)) / sc.W * gx - 0.5));
+    const fj = Math.min(gy - 1, Math.max(0, (sc.H / 2 - (lit[2 * i + 1] - P.scrY)) / sc.H * gy - 0.5));
+    const i0 = Math.floor(fi), j0 = Math.floor(fj), i1 = Math.min(gx - 1, i0 + 1), j1 = Math.min(gy - 1, j0 + 1), u = fi - i0, v = fj - j0;
+    const q = [[i0, j0, (1 - u) * (1 - v)], [i1, j0, u * (1 - v)], [i0, j1, (1 - u) * v], [i1, j1, u * v]].map(([a, b, w]) => [cells[b * gx + a], w]);
+    if (q.some(([c]) => !c)) {
+      const c = cells[Math.round(fj) * gx + Math.round(fi)];
+      if (c) { BUF.impA[i] = c.ca; BUF.impB[i] = c.cb; BUF.impR[i] = c.r; }
+      continue;
+    }
+    let a = 0, b = 0, r = 0;
+    for (const [c, w] of q) { a += c.ca * w; b += c.cb * w; r = Math.max(r, c.r); }
+    BUF.impA[i] = a; BUF.impB[i] = b; BUF.impR[i] = r;
+  }
+}
+function drawOled() {
+  const c = document.getElementById('oled'), sz = BUF.cols > 100 ? 3 : 4;
+  c.width = BUF.cols * sz; c.height = BUF.rows * sz;
+  c.style.width = c.width + 'px';
+  const x = c.getContext('2d'), col = P.color === 'white' ? '#e8f0ff' : `rgb(${COLORS[P.color][0].c.map(v => Math.round(v * 255)).join(',')})`;
+  x.fillStyle = '#050505'; x.fillRect(0, 0, c.width, c.height);
+  x.fillStyle = col;
+  for (let v = 0; v < BUF.rows; v++) for (let u = 0; u < BUF.cols; u++)
+    if (BUF.disp[v * BUF.cols + u]) x.fillRect(u * sz, v * sz, sz - 1, sz - 1);
+}
+
+// ---------------- Text helpers ----------------
+function fmtDist(D) {
+  if (!(D > 0.02)) return 'very far away';
+  const m = 1 / D;
+  return m >= 1 ? `${m.toFixed(1)} m away` : `${(m * 100).toFixed(0)} cm away`;
+}
+const f1 = v => isFinite(v) ? v.toFixed(1) : '–';
+
+const STAGE_TEXT = {
+  1: () => `<h2>Step 1 · The OLED on its own</h2>
+<p>Every lit pixel sends light out in a wide cone, in all directions. In the diagram, the three colours are rays from three pixels: the yellow one in the middle and the two screen edges.</p>
+<p>An eye can only focus light that looks like it comes from at least about <b>${(100 / Math.max(P.maxAccom, 0.5)).toFixed(0)} cm</b> away (your focusing range setting). Along the light path the screen is only about <b>${(SC.xS + SC.h + P.relief).toFixed(0)} mm</b> from the eye, so each pixel lands on the retina as a big blur disc instead of a dot. The view on the right shows this: the bare screen at the same distance, with no lens and no cube. The text is also mirrored there, because the sketch pre-mirrors it for the cube (<code>OLED_MIRROR</code>).</p>`,
+  2: () => `<h2>Step 2 · Add the lens (it works like a magnifying glass)</h2>
+<p>The lens bends each pixel's cone. With the screen <b>exactly at the focal point</b>, each pixel's rays leave <b>parallel</b>: the text looks infinitely far away, and a relaxed eye sees it sharp. For this lens that is <b>${f1(SOLVED.inf)} mm</b> from the screen to the nearest lens surface. Because the lens is ${P.lensT} mm thick, this is not the full ${P.lensF} mm.</p>
+<p>Screen slightly <b>closer</b> than that: the rays spread a little, and the text looks about 1 to 2 m away, which is comfortable (<b>${f1(SOLVED.d1)} mm</b> ≈ 1 m, <b>${f1(SOLVED.d05)} mm</b> ≈ 2 m).<br>
+Screen <b>farther</b> than that: the rays <b>converge</b>. Nothing can focus converging light, so it is blurry for every eye. Your current ${P.scrDist} mm is <b class="${P.scrDist > SOLVED.inf + 0.2 ? 'bad' : 'good'}">${P.scrDist > SOLVED.inf + 0.2 ? (P.scrDist - SOLVED.inf).toFixed(1) + ' mm too far' : 'inside the focal point'}</b>.</p>
+<p>The right view looks straight into the lens (no cube yet), so the text is still mirrored.</p>`,
+  3: () => `<h2>Step 3 · Add the beam-splitter cube</h2>
+<p>The dashed diagonal is a 50/50 mirror coating. <b>Half</b> the light reflects 90° toward your eye. The reflection flips the text left to right, which is why the sketch mirrors it first; the text now reads normally. The other half goes <b>straight through</b> and leaves the nose-side face. Paint that face matte black (checkbox), or the light can bounce back and make glow or ghosts.</p>
+<p>The cube is only ${P.cube} mm wide but the lens is ${P.lensD} mm, so light through the lens's <b>outer zone</b> can miss the diagonal. It may then hit the cube's side faces, where it can bounce back inside (total internal reflection) and form mirrored <b>ghost</b> copies. Try <i>Eye left/right</i> with stray reflections on, and a <i>mask</i> on the lens.</p>
+<p>The glass doesn't change the focus much: ${P.cube} mm of glass acts like about ${(P.cube / nGlass(P.cubeMat, 0.5876)).toFixed(1)} mm of air.</p>`,
+  4: () => `<h2>Step 4 · Your eye</h2>
+<p>Only rays that enter your <b>${P.pupil} mm pupil</b> count. In the diagram they are drawn bright and continue to the retina; the faint ones miss the pupil.</p>
+<p>Each letter is a bundle of light about as wide as the lens. <b>Edge letters' bundles are tilted</b>, so over the <b>${P.relief} mm</b> from the cube to your eye they drift sideways. Only their edge, through the lens's poorer outer zone, still enters your pupil. That is why edge letters get dim or cut off, and why a camera pressed against the cube (choose <i>Phone camera</i> as the viewer) looked better.</p>
+<p>The eye's lens then focuses each bundle onto the retina. If the bundle is converging, or diverges more than your eye can focus, the dot becomes a disc and the letters blur. The right view is that retina image, made from ${(+P.quality)}M traced rays. Try the screen-distance slider and watch the text sharpen.</p>`,
+};
+function renderExplain() { document.getElementById('explain').innerHTML = STAGE_TEXT[STAGE](); }
+
+function renderWhy() {
+  const A = AN.Astar * 1000, Ae = AN.Aeye * 1000, [c, e1, e2] = AN.fields, pix = AN.pixDeg * 60;
+  const items = [];
+  if (!isFinite(A)) {
+    items.push(`<li class="bad">No light from the centre of the screen reaches the pupil. Check the eye offset, eye relief and screen offset.</li>`);
+  } else if (A < -0.1) {
+    const blur = 3.44 * P.pupil * Math.abs(A - Ae);
+    items.push(`<li><b class="bad">Out of focus: the light is converging</b> (${(-A).toFixed(1)} D). The screen is past the lens's focal point. This is "beyond infinity", and no eye or camera can focus it, so each pixel becomes a blur disc about <b>${blur.toFixed(0)}′</b> wide ≈ <b>${f1(blur / pix)} OLED pixels</b>.<br>Fix: screen <b>${f1(SOLVED.inf)} mm</b> from the lens (sharp, far away) to <b>${f1(SOLVED.d1)} mm</b> (sharp at 1 m). You have ${P.scrDist} mm.
+      <button class="btn" onclick="snap('d1')">Set ${f1(SOLVED.d1)} mm</button></li>`);
+  } else if (A > P.maxAccom + 0.1) {
+    const blur = 3.44 * P.pupil * Math.abs(A - Ae);
+    items.push(`<li><b class="warn">Too close to focus:</b> the text looks ${fmtDist(A)}, closer than this viewer can focus (${P.maxAccom} D ≈ ${fmtDist(P.maxAccom)}). Blur ≈ ${blur.toFixed(0)}′ ≈ ${f1(blur / pix)} pixels. ${STAGE >= 2 ? `Move the screen to ${f1(SOLVED.d1)} mm.` : 'This is why a lens is needed.'}</li>`);
+  } else {
+    items.push(`<li><b class="good">Focus OK:</b> the text looks <b>${fmtDist(A)}</b> (${A.toFixed(2)} D), within this viewer's focusing range.</li>`);
+  }
+  if (isFinite(A) && Math.abs(A - Ae) > 0.25) {
+    items.push(`<li><b>Why the pupil size matters:</b> blur ≈ aperture × focus error = ${P.pupil} mm × ${Math.abs(A - Ae).toFixed(1)} D ≈ ${(3.44 * P.pupil * Math.abs(A - Ae)).toFixed(0)}′. A phone camera has about a 1.8 mm aperture, so it gets less than half the blur your eye gets from the same error. That is one reason the photos looked sharper.</li>`);
+  }
+  const rows = [['Centre', c], [e1.cx < e2.cx ? 'Left edge' : 'Right edge', e1], [e1.cx < e2.cx ? 'Right edge' : 'Left edge', e2]];
+  const tbl = rows.map(([n, f]) => {
+    const rel = c.flux > 0 ? f.flux / c.flux * 100 : NaN, bp = f.rms * 2 / pix;
+    const cls = !isFinite(bp) ? 'bad' : bp < 0.7 ? 'good' : bp < 1.5 ? 'warn' : 'bad';
+    const word = !isFinite(bp) ? 'no light' : bp < 0.7 ? 'sharp' : bp < 1.5 ? 'soft' : bp < 4 ? 'blurry' : 'unreadable';
+    return `<tr><td>${n}</td><td>${isFinite(rel) ? rel.toFixed(0) + '%' : '–'}</td><td class="${cls}">${isFinite(bp) ? bp.toFixed(1) + ' px · ' + word : word}</td><td>${isFinite(f.lat) ? (f.lat / pix).toFixed(2) + ' px' : '–'}</td></tr>`;
+  }).join('');
+  items.push(`<li><b>Per position</b> (blur = 2×rms spot size, in OLED pixels; colour fringe = red to blue offset):
+    <table><tr><th>Letter at</th><th>Light reaching pupil</th><th>Blur</th><th>Colour fringe</th></tr>${tbl}</table></li>`);
+  const edgeMin = Math.min(e1.flux, e2.flux) / (c.flux || 1);
+  if (STAGE >= 3 && edgeMin < 0.6) items.push(`<li><b class="warn">Edge letters lose light:</b> only ${(edgeMin * 100).toFixed(0)}% of an edge letter's light reaches the pupil, against 100% for the centre. Their bundles are tilted and drift sideways over the ${P.relief} mm eye relief. Bring the cube closer to your eye (try 8 to 10 mm).</li>`);
+  const fringe = Math.max(e1.lat || 0, e2.lat || 0) / pix;
+  const fnum = P.lensF / (P.mask > 0 ? Math.min(P.mask, P.lensD) : P.lensD);
+  if (STAGE >= 2 && fnum < 2.2) items.push(`<li><b class="warn">Haze / halo around the text:</b> the lens is very "fast" (f/${fnum.toFixed(1)}). Light through its outer ring is bent too strongly (spherical aberration) and lands in the wrong place, forming the glow you see around the text. A black paper mask with a hole of about 8 mm on the cube side removes most of it (try the <i>mask</i> slider). Edge letters get a bit dimmer.</li>`);
+  if (fringe > 0.3) items.push(`<li><b class="warn">Colour fringes:</b> at the edges, red and blue land ${fringe.toFixed(1)} px apart. A single thick lens bends blue more than red. A mask (smaller hole) doesn't fix this, but a smaller field of view or an achromatic doublet does.</li>`);
+  if (isFinite(pix)) items.push(`<li>One OLED pixel spans <b>${pix.toFixed(1)}′</b>, and a capital letter ≈ <b>${(pix * 7 / 60).toFixed(1)}°</b> tall, like a ${(Math.tan(pix * 7 / 60 / RAD2DEG) * 100).toFixed(1)} cm letter seen from 1 m. The eye resolves about 1′, so with good focus the pixels themselves are visible.</li>`);
+  document.getElementById('why').innerHTML = `<ul>${items.join('')}</ul>`;
+}
+
+// ---------------- Controls ----------------
+const CONTROLS = [
+  { g: 'OLED screen' },
+  { k: 'preset', t: 'select', label: 'Screen', opts: Object.entries(PRESETS).map(([k, v]) => [k, v.name]) },
+  { k: 'color', t: 'select', label: 'OLED colour', opts: [['white', 'White'], ['blue', 'Blue'], ['yellow', 'Yellow'], ['green', 'Green']] },
+  { k: 'pattern', t: 'select', label: 'Test pattern', opts: [['text', 'Text (word-wrapped like the sketch)'], ['frame', 'Frame + cross + E F P R'], ['grid', 'Grid every 6 pixels']] },
+  { k: 'text', t: 'textarea', label: 'Test text (newest 4 lines are shown)' },
+  { k: 'mirror', t: 'check', label: 'OLED_MIRROR (pre-flip for the cube)' },
+  { k: 'rot180', t: 'check', label: 'Screen mounted upside down' },
+  { k: 'scrY', t: 'range', label: 'Screen off-centre: up / down', min: -4, max: 4, step: 0.1, unit: 'mm' },
+  { k: 'scrZ', t: 'range', label: 'Screen off-centre: forward / back', min: -4, max: 4, step: 0.1, unit: 'mm' },
+  { g: 'Lens' },
+  { k: 'scrDist', t: 'range', label: 'Screen → nearest lens surface', min: 5, max: 40, step: 0.1, unit: 'mm' },
+  { k: 'lensFlat', t: 'select', label: 'Lens orientation', opts: [['screen', 'Flat side → screen, curve → cube'], ['cube', 'Curved side → screen, flat → cube']] },
+  { k: 'lensF', t: 'range', label: 'Focal length', min: 5, max: 60, step: 0.5, unit: 'mm' },
+  { k: 'lensD', t: 'range', label: 'Diameter', min: 4, max: 30, step: 0.5, unit: 'mm' },
+  { k: 'lensT', t: 'range', label: 'Centre thickness', min: 0.5, max: 10, step: 0.1, unit: 'mm' },
+  { k: 'lensMat', t: 'select', label: 'Material', opts: [['BK7', 'Glass (BK7)'], ['PMMA', 'Acrylic (PMMA)'], ['PC', 'Polycarbonate']] },
+  { k: 'mask', t: 'range', label: 'Black paper mask hole (0 = none)', min: 0, max: 16, step: 0.5, unit: 'mm' },
+  { g: 'Beam-splitter cube' },
+  { k: 'gap', t: 'range', label: 'Lens → cube gap', min: 0.1, max: 10, step: 0.1, unit: 'mm' },
+  { k: 'cube', t: 'range', label: 'Cube size', min: 5, max: 25, step: 0.5, unit: 'mm' },
+  { k: 'cubeMat', t: 'select', label: 'Cube material', opts: [['BK7', 'Glass (BK7)'], ['PMMA', 'Acrylic (PMMA)']] },
+  { k: 'blackNose', t: 'check', label: 'Nose-side face painted black' },
+  { k: 'blackTB', t: 'check', label: 'Top + bottom faces painted black' },
+  { g: 'Viewer' },
+  { k: 'viewer', t: 'select', label: 'Who is looking', opts: [['eye', 'My eye (wearing the glasses)'], ['camera', 'Phone camera pressed on the cube'], ['custom', 'Custom']] },
+  { k: 'relief', t: 'range', label: 'Cube → pupil distance (eye relief)', min: 1, max: 40, step: 0.5, unit: 'mm' },
+  { k: 'eyeX', t: 'range', label: 'Eye left / right of centre', min: -6, max: 6, step: 0.1, unit: 'mm' },
+  { k: 'eyeY', t: 'range', label: 'Eye up / down of centre', min: -6, max: 6, step: 0.1, unit: 'mm' },
+  { k: 'pupil', t: 'range', label: 'Pupil / aperture', min: 1, max: 8, step: 0.1, unit: 'mm' },
+  { k: 'maxAccom', t: 'range', label: 'Close-focus ability (age)', min: 0, max: 12, step: 0.5, unit: 'D' },
+  { k: 'focusMode', t: 'select', label: 'Eye focus', opts: [['auto', 'Auto (eye focuses as best it can)'], ['manual', 'Manual']] },
+  { k: 'focusD', t: 'range', label: 'Manual focus (0 = far, 1 = 1 m)', min: 0, max: 12, step: 0.05, unit: 'D' },
+  { g: 'Simulation' },
+  { k: 'ghosts', t: 'check', label: 'Stray reflections (4% surface bounces → ghosts)' },
+  { k: 'quality', t: 'select', label: 'Rays per image', opts: [['1', '1 M (fast)'], ['3', '3 M'], ['8', '8 M (smooth)']] },
+  { k: 'zoom', t: 'select', label: 'Eye view zoom', opts: [['1', '48° wide'], ['2', '24° wide'], ['4', '12° wide']] },
+  { k: 'bright', t: 'range', label: 'Brightness', min: 0.2, max: 5, step: 0.1, unit: '×' },
+  { k: 'lockExp', t: 'check', label: 'Lock brightness (compare light loss)' },
+];
+const NO_RECOMPUTE = new Set(['bright', 'lockExp']);
+const VIEWER_KEYS = new Set(['relief', 'pupil', 'maxAccom']);
+const CTL = {};
+function buildControls() {
+  const box = document.getElementById('controls');
+  box.innerHTML = `<div style="margin:4px 0 6px"><button class="btn" id="bReset">Reset to my last test</button>
+    <button class="btn" id="bSnap1">Screen → sharp at 1 m</button><button class="btn" id="bSnapInf">→ sharp far away</button></div>`;
+  for (const c of CONTROLS) {
+    if (c.g) { const d = document.createElement('div'); d.className = 'grp'; d.textContent = c.g; box.appendChild(d); continue; }
+    const d = document.createElement('div'); d.className = 'ctl' + (c.t === 'check' ? ' chk' : '');
+    let el;
+    if (c.t === 'range') {
+      d.innerHTML = `<label>${c.label}<b></b></label><input type="range" min="${c.min}" max="${c.max}" step="${c.step}">`;
+      el = d.querySelector('input');
+      el.addEventListener('input', () => { P[c.k] = +el.value; showVal(c); changed(c.k); });
+    } else if (c.t === 'select') {
+      d.innerHTML = `<label>${c.label}</label><select>${c.opts.map(o => `<option value="${o[0]}">${o[1]}</option>`).join('')}</select>`;
+      el = d.querySelector('select');
+      el.addEventListener('change', () => { P[c.k] = el.value; changed(c.k); });
+    } else if (c.t === 'textarea') {
+      d.innerHTML = `<label>${c.label}</label><textarea spellcheck="false"></textarea>`;
+      el = d.querySelector('textarea');
+      let tmr; el.addEventListener('input', () => { clearTimeout(tmr); tmr = setTimeout(() => { P[c.k] = el.value; changed(c.k); }, 250); });
+    } else {
+      d.innerHTML = `<label><input type="checkbox"> ${c.label}</label>`;
+      el = d.querySelector('input');
+      el.addEventListener('change', () => { P[c.k] = el.checked; changed(c.k); });
+    }
+    CTL[c.k] = { c, el, d };
+    box.appendChild(d);
+  }
+  box.insertAdjacentHTML('beforeend', `<p class="hint" style="margin-top:12px">Starting values come from your last test: 0.42" OLED on the ESP32-C3, 14 mm f=20 mm plano-convex lens (4.1 mm thick) about 20 mm from the screen, 10 mm cube, eye behind the frame. D = dioptres = 1 / distance in metres.</p>`);
+  document.getElementById('bReset').onclick = () => { Object.assign(P, DEFAULTS); syncControls(); VIEW.zoom = 1; VIEW.panX = VIEW.panZ = 0; update(); };
+  document.getElementById('bSnap1').onclick = () => snap('d1');
+  document.getElementById('bSnapInf').onclick = () => snap('inf');
+}
+function showVal(c) { const e = CTL[c.k]; e.d.querySelector('b').textContent = (+P[c.k]).toFixed(c.step < 0.1 ? 2 : c.step < 1 ? 1 : 0) + ' ' + c.unit; }
+function syncControls() {
+  for (const k in CTL) {
+    const { c, el } = CTL[k];
+    if (c.t === 'check') el.checked = !!P[k]; else el.value = P[k];
+    if (c.t === 'range') showVal(c);
+  }
+  CTL.focusD.d.style.display = P.focusMode === 'manual' ? '' : 'none';
+}
+function changed(k) {
+  if (k === 'viewer' && VIEWERS[P.viewer]) Object.assign(P, VIEWERS[P.viewer]);
+  if (VIEWER_KEYS.has(k)) P.viewer = 'custom';
+  syncControls();
+  if (NO_RECOMPUTE.has(k)) { drawEye(); return; }
+  if (k === 'zoom') { resetAccum(); return; }
+  requestUpdate();
+}
+let UPDATE_PENDING = false;
+function requestUpdate() {
+  if (UPDATE_PENDING) return;
+  UPDATE_PENDING = true;
+  setTimeout(() => { UPDATE_PENDING = false; update(); }, 0);
+}
+function snap(which) {
+  if (!isFinite(SOLVED[which])) return;
+  P.scrDist = Math.round(SOLVED[which] * 10) / 10;
+  syncControls(); update();
+}
+function setStage(s) {
+  STAGE = s;
+  document.querySelectorAll('#steps button').forEach(b => b.classList.toggle('on', +b.dataset.s === s));
+  VIEW.zoom = 1; VIEW.panX = VIEW.panZ = 0;
+  update();
+}
+
+// ---------------- Update ----------------
+function update() {
+  BUF = buildBuffer();
+  drawOled();
+  SC = buildScene(STAGE);
+  SC.nLs = SC.colors.map(c => nGlass(P.lensMat, c.l));
+  SC.nCs = SC.colors.map(c => nGlass(P.cubeMat, c.l));
+  AN = analyze(SC);
+  buildImportance(SC);
+  pixelImportance(SC);
+  const [inf, d1, d05] = solveScreen([0, 1, 0.5]);
+  SOLVED = { inf, d1, d05 };
+  DIAG_SC = buildScene(STAGE, { noEye: STAGE === 3 });
+  DIAG_AEYE = AN.Aeye;
+  fitView(DIAG_SC);
+  drawDiagram();
+  const leg = [['Middle of screen', FIELD_COLORS[0]], ['Screen edge toward world', FIELD_COLORS[1]], ['Screen edge toward eye', FIELD_COLORS[2]], ['Ghost (stray reflection) reaching the eye', '#d17bff']];
+  document.getElementById('legend').innerHTML = leg.map(([t, c]) => `<span><i style="background:${c}"></i>${t}</span>`).join('') +
+    `<span>Bright = reaches the retina · faint = lost / stray</span>`;
+  document.getElementById('eyeTitle').textContent = {
+    1: 'What your eye would see: the bare screen, no lens or cube',
+    2: 'What your eye would see looking straight into the lens (no cube yet)',
+    3: 'What your eye sees through lens + cube (your glasses)',
+    4: 'What your eye sees through lens + cube (your glasses)',
+  }[STAGE];
+  renderExplain();
+  renderWhy();
+  resetAccum();
+}
+
+// ---------------- Diagram interaction ----------------
+let drag = null;
+dg.addEventListener('mousedown', e => { drag = { x: e.clientX, y: e.clientY }; dg.style.cursor = 'grabbing'; });
+window.addEventListener('mouseup', () => { drag = null; dg.style.cursor = 'grab'; });
+window.addEventListener('mousemove', e => {
+  if (!drag) return;
+  VIEW.panX -= (e.clientX - drag.x) / VIEW.s; VIEW.panZ += (e.clientY - drag.y) / VIEW.s;
+  drag = { x: e.clientX, y: e.clientY }; drawDiagram();
+});
+dg.addEventListener('wheel', e => { e.preventDefault(); VIEW.zoom = Math.min(20, Math.max(0.3, VIEW.zoom * Math.exp(-e.deltaY * 0.0015))); drawDiagram(); }, { passive: false });
+dg.addEventListener('dblclick', () => { VIEW.zoom = 1; VIEW.panX = VIEW.panZ = 0; drawDiagram(); });
+window.addEventListener('resize', () => DIAG_SC && drawDiagram());
+document.querySelectorAll('#steps button').forEach(b => b.addEventListener('click', () => setStage(+b.dataset.s)));
+
+buildControls();
+syncControls();
+setStage(4);
+loop();
+</script>
+</body>
+</html>
